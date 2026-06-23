@@ -4,7 +4,7 @@
  */
 
 import { create } from "zustand";
-import type { QueueItem } from "@queue/shared";
+import type { QueueItem, ClearQueueStatus } from "@queue/shared";
 import { apiClient } from "../api/client";
 
 interface QueueState {
@@ -24,7 +24,9 @@ interface QueueState {
   startPolling: (intervalMs?: number) => void;
   stopPolling: () => void;
   retryItem: (id: string) => Promise<void>;
+  retryAll: () => Promise<{ processed: number; delivered: number; failed: number }>;
   clearFailed: () => Promise<void>;
+  clearByStatus: (status: ClearQueueStatus) => Promise<number>;
   clearError: () => void;
 }
 
@@ -99,11 +101,29 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     }
   },
 
-  clearFailed: async () => {
+  retryAll: async () => {
     try {
-      await apiClient.clearQueue("failed");
+      const result = await apiClient.retryAllQueue();
+      // Refresh queue after flushing
+      await get().loadQueue();
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to send queue";
+      set({ error: message });
+      throw error;
+    }
+  },
+
+  clearFailed: async () => {
+    await get().clearByStatus("failed");
+  },
+
+  clearByStatus: async (status) => {
+    try {
+      const result = await apiClient.clearQueue(status);
       // Refresh queue after clear
       await get().loadQueue();
+      return result.cleared;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to clear queue";
       set({ error: message });

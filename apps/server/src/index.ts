@@ -10,12 +10,13 @@ import type {
   QueueItemDetailResponse,
   ApiErrorResponse,
   WebhookIngestResponse,
-  WebhookIngestRequest,
   RetryNowResponse,
+  RetryAllResponse,
   ClearQueueResponse,
+  DeliveryLogResponse,
 } from "@queue/shared";
 import { loadConfig, getConfig, logConfig } from "./config";
-import { initializeDb, closeDb, getRelaySettings, setRelaySettings, listQueueEvents, countQueueEventsByStatus, getQueueEvent, deleteQueueEventsByStatus } from "./db";
+import { initializeDb, closeDb, getRelaySettings, setRelaySettings, listQueueEvents, countQueueEventsByStatus, getQueueEvent, deleteQueueEventsByStatus, deleteAllQueueEvents, listDeliveryLog, countDeliveryLog, deleteDeliveryLogsOlderThan } from "./db";
 import { authService } from "./services/AuthService";
 import { webhookRelayService } from "./services/WebhookRelayService";
 import { logger, validateUrl, validateUsername, validatePassword, generateId } from "./utils/index";
@@ -144,22 +145,27 @@ app.get("/auth/verify", (context: Context) => {
 // ============================================================================
 
 app.post("/api/hook", async (context: Context) => {
-  const body = await context.body as WebhookIngestRequest;
+  // The entire request body is the payload — providers POST raw JSON, so we
+  // relay it as-is rather than requiring a { payload: ... } wrapper.
+  const payload = await context.body;
 
-  if (!body.payload) {
-    throw new ValidationError("Missing payload in request body");
+  if (payload === undefined || payload === null || payload === "") {
+    throw new ValidationError("Missing request body");
   }
 
   try {
-    const id = await webhookRelayService.enqueueWebhook(body.payload);
+    const { id, status } = await webhookRelayService.enqueueWebhook(payload);
 
-    logger.info(`Webhook ${id} ingested`);
+    logger.info(`Webhook ${id} ingested (${status})`);
 
     return {
       data: {
         id,
-        status: "queued",
-        message: "Webhook accepted and queued for delivery",
+        status,
+        message:
+          status === "delivered"
+            ? "Webhook delivered to target immediately"
+            : "Target unreachable — webhook queued for retry",
       } as WebhookIngestResponse,
     };
   } catch (error) {
@@ -293,13 +299,16 @@ app.post(
     requireAuth(context);
 
     const status = (context.query.status as string) || "failed";
-    const validStatuses = ["pending", "delivered", "failed"];
+    const validStatuses = ["pending", "delivered", "failed", "all"];
 
     if (!validStatuses.includes(status)) {
       throw new ValidationError(`Invalid status: ${status}`);
     }
 
-    const cleared = deleteQueueEventsByStatus(status as any);
+    const cleared =
+      status === "all"
+        ? deleteAllQueueEvents()
+        : deleteQueueEventsByStatus(status as any);
 
     logger.info(`Admin cleared ${cleared} ${status} queue items`);
 
@@ -311,6 +320,48 @@ app.post(
     };
   }
 );
+
+// Manually flush the entire pending queue right now, ignoring the schedule.
+app.post("/admin/queue/retry-all", async (context: Context) => {
+  requireAuth(context);
+
+  try {
+    const result = await webhookRelayService.flushQueue();
+
+    return {
+      data: {
+        ...result,
+        message: `Processed ${result.processed} item(s): ${result.delivered} delivered, ${result.failed} still pending`,
+      } as RetryAllResponse,
+    };
+  } catch (error) {
+    logger.error(
+      `Manual flush failed: ${error instanceof Error ? error.message : "Unknown error"}`
+    );
+    throw new Error("Flush failed");
+  }
+});
+
+// ============================================================================
+// Delivery Log Endpoint (Protected)
+// ============================================================================
+
+app.get("/admin/logs", (context: Context) => {
+  requireAuth(context);
+
+  const limit = Math.min(parseInt(context.query.limit as string) || 100, 200);
+  const offset = parseInt(context.query.offset as string) || 0;
+
+  const items = listDeliveryLog(limit, offset);
+  const total = countDeliveryLog();
+
+  return {
+    data: {
+      items,
+      total,
+    } as DeliveryLogResponse,
+  };
+});
 
 // ============================================================================
 // Retry Worker: Processes pending queue items periodically
@@ -328,6 +379,13 @@ async function startRetryWorker() {
   const interval = setInterval(async () => {
     try {
       await webhookRelayService.processRetryQueue();
+
+      // Prune delivery log entries older than the retention window
+      const cutoff = Date.now() - config.logRetentionMs;
+      const pruned = deleteDeliveryLogsOlderThan(cutoff);
+      if (pruned > 0) {
+        logger.info(`Pruned ${pruned} delivery log entry(ies) older than retention window`);
+      }
     } catch (error) {
       logger.error(
         `Retry worker error: ${error instanceof Error ? error.message : "Unknown error"}`

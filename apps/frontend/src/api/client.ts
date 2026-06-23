@@ -12,6 +12,10 @@ import type {
   UpdateRelaySettingsRequest,
   QueueListResponse,
   QueueItemDetailResponse,
+  RetryAllResponse,
+  ClearQueueResponse,
+  ClearQueueStatus,
+  DeliveryLogResponse,
 } from "@queue/shared";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -166,8 +170,26 @@ class ApiClient {
     return this.request("POST", `/admin/queue/${id}/retry`);
   }
 
-  async clearQueue(status: "pending" | "delivered" | "failed" = "failed") {
-    return this.request("POST", `/admin/queue/clear?status=${status}`);
+  async retryAllQueue(): Promise<RetryAllResponse> {
+    return this.request<RetryAllResponse>("POST", "/admin/queue/retry-all");
+  }
+
+  async clearQueue(status: ClearQueueStatus = "failed"): Promise<ClearQueueResponse> {
+    return this.request<ClearQueueResponse>(
+      "POST",
+      `/admin/queue/clear?status=${status}`
+    );
+  }
+
+  // ========================================================================
+  // Delivery Log API
+  // ========================================================================
+
+  async getLogs(limit = 100, offset = 0): Promise<DeliveryLogResponse> {
+    return this.request<DeliveryLogResponse>(
+      "GET",
+      `/admin/logs?limit=${limit}&offset=${offset}`
+    );
   }
 
   // ========================================================================

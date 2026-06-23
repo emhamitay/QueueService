@@ -99,14 +99,36 @@ export type QueueItemDetailResponse = {
 // Webhook Hook Request (Incoming from Facebook/Google etc.)
 // ============================================================================
 
-export type WebhookIngestRequest = {
-  payload: unknown; // Will be relayed to target URL
-};
+// The whole request body is treated as the payload and relayed to the target
+// URL as-is. Providers send raw JSON, so we don't require a wrapper field.
+export type WebhookIngestRequest = unknown;
 
 export type WebhookIngestResponse = {
   id: string;
   status: "queued" | "delivered" | "error";
   message: string;
+};
+
+// ============================================================================
+// Delivery Log (Append-only audit history)
+// ============================================================================
+
+export type DeliveryLogStatus = "delivered" | "failed" | "queued";
+
+export type DeliveryLogEntry = {
+  id: string;
+  eventId: string; // The queue item / webhook id this entry refers to
+  status: DeliveryLogStatus;
+  targetUrl: string;
+  statusCode?: number;
+  error?: string;
+  attempt: number; // Attempt number (1-based) this outcome corresponds to
+  createdAt: number;
+};
+
+export type DeliveryLogResponse = {
+  items: DeliveryLogEntry[];
+  total: number;
 };
 
 // ============================================================================
@@ -117,6 +139,16 @@ export type RetryNowResponse = {
   success: boolean;
   message: string;
 };
+
+export type RetryAllResponse = {
+  processed: number;
+  delivered: number;
+  failed: number;
+  message: string;
+};
+
+// Status of "all" clears every queue item regardless of status.
+export type ClearQueueStatus = "pending" | "delivered" | "failed" | "all";
 
 export type ClearQueueResponse = {
   cleared: number;

@@ -4,7 +4,13 @@
  */
 
 import { Database } from "bun:sqlite";
-import { QueueItem, QueueItemStatus, RelaySettings } from "@queue/shared";
+import {
+  QueueItem,
+  QueueItemStatus,
+  RelaySettings,
+  DeliveryLogEntry,
+  DeliveryLogStatus,
+} from "@queue/shared";
 
 // Database instance (singleton)
 let db: Database | null = null;
@@ -84,6 +90,28 @@ function createSchema() {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_queued_events_created
     ON queued_events(created_at DESC);
+  `);
+
+  // Delivery Log table (append-only audit history of every delivery outcome).
+  // The queue itself only holds live work (pending/failed); this table is the
+  // "what happened" record and is pruned on a retention window.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS delivery_log (
+      id TEXT PRIMARY KEY,
+      event_id TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('delivered', 'failed', 'queued')),
+      target_url TEXT NOT NULL,
+      status_code INTEGER,
+      error TEXT,
+      attempt INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    );
+  `);
+
+  // Index for log listing / retention pruning
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_delivery_log_created
+    ON delivery_log(created_at DESC);
   `);
 }
 
@@ -213,6 +241,26 @@ export function getPendingQueueEvents(): QueueItem[] {
   return rows.map(rowToQueueItem);
 }
 
+/**
+ * Get every pending event regardless of its scheduled next_attempt_at.
+ * Used by the "send entire queue now" manual flush.
+ */
+export function getAllPendingQueueEvents(limit = 100): QueueItem[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `
+    SELECT * FROM queued_events
+    WHERE status = 'pending'
+    ORDER BY next_attempt_at ASC
+    LIMIT ?
+  `
+    )
+    .all(limit) as Record<string, unknown>[];
+
+  return rows.map(rowToQueueItem);
+}
+
 export function listQueueEvents(limit = 50, offset = 0): QueueItem[] {
   const db = getDb();
   const rows = db
@@ -298,6 +346,86 @@ export function deleteQueueEventsByStatus(status: QueueItemStatus): number {
     .prepare("DELETE FROM queued_events WHERE status = ?")
     .run(status);
 
+  return (result.changes as number) || 0;
+}
+
+export function deleteAllQueueEvents(): number {
+  const db = getDb();
+  const result = db.prepare("DELETE FROM queued_events").run();
+  return (result.changes as number) || 0;
+}
+
+// ============================================================================
+// Delivery Log Repository
+// ============================================================================
+
+export function insertDeliveryLog(entry: {
+  eventId: string;
+  status: DeliveryLogStatus;
+  targetUrl: string;
+  statusCode?: number;
+  error?: string;
+  attempt: number;
+}): void {
+  const db = getDb();
+  db.prepare(
+    `
+    INSERT INTO delivery_log (id, event_id, status, target_url, status_code, error, attempt, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `
+  ).run(
+    crypto.randomUUID(),
+    entry.eventId,
+    entry.status,
+    entry.targetUrl,
+    entry.statusCode ?? null,
+    entry.error ?? null,
+    entry.attempt,
+    Date.now()
+  );
+}
+
+export function listDeliveryLog(limit = 100, offset = 0): DeliveryLogEntry[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `
+    SELECT * FROM delivery_log
+    ORDER BY created_at DESC
+    LIMIT ? OFFSET ?
+  `
+    )
+    .all(limit, offset) as Record<string, unknown>[];
+
+  return rows.map((row) => ({
+    id: row.id as string,
+    eventId: row.event_id as string,
+    status: row.status as DeliveryLogStatus,
+    targetUrl: row.target_url as string,
+    statusCode: (row.status_code as number | null) ?? undefined,
+    error: (row.error as string | null) ?? undefined,
+    attempt: row.attempt as number,
+    createdAt: row.created_at as number,
+  }));
+}
+
+export function countDeliveryLog(): number {
+  const db = getDb();
+  const row = db
+    .prepare("SELECT COUNT(*) as count FROM delivery_log")
+    .get() as { count: number };
+  return row.count;
+}
+
+/**
+ * Delete delivery log entries older than the given cutoff timestamp.
+ * Returns the number of pruned rows.
+ */
+export function deleteDeliveryLogsOlderThan(cutoffMs: number): number {
+  const db = getDb();
+  const result = db
+    .prepare("DELETE FROM delivery_log WHERE created_at < ?")
+    .run(cutoffMs);
   return (result.changes as number) || 0;
 }
 

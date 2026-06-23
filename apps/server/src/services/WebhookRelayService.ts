@@ -9,10 +9,12 @@ import {
   insertQueueEvent,
   getQueueEvent,
   getPendingQueueEvents,
+  getAllPendingQueueEvents,
   updateQueueEventStatus,
   updateQueueEventNextAttempt,
   deleteQueueEvent,
   getRelaySettings,
+  insertDeliveryLog,
 } from "../db";
 import { deliveryClient } from "./DeliveryClient";
 import { retryScheduler } from "./RetryScheduler";
@@ -25,16 +27,19 @@ export class WebhookRelayService implements IWebhookRelayService {
   }
 
   /**
-   * Enqueue an incoming webhook for delivery
+   * Enqueue an incoming webhook for delivery.
+   * Returns the generated id along with whether it was delivered immediately
+   * or queued for later retry, so callers can report the real outcome.
    */
-  async enqueueWebhook(payload: unknown): Promise<string> {
+  async enqueueWebhook(
+    payload: unknown
+  ): Promise<{ id: string; status: "delivered" | "queued" }> {
     const settings = getRelaySettings();
     if (!settings || !settings.enabled) {
       throw new Error("Relay service is not configured or disabled");
     }
 
     const id = generateId();
-    const now = Date.now();
 
     // Try immediate delivery first
     const deliveryResult = await deliveryClient.send({
@@ -46,7 +51,14 @@ export class WebhookRelayService implements IWebhookRelayService {
 
     if (deliveryResult.success) {
       logger.info(`Webhook ${id} delivered immediately`);
-      return id; // Delivered successfully, no queue needed
+      insertDeliveryLog({
+        eventId: id,
+        status: "delivered",
+        targetUrl: settings.targetUrl,
+        statusCode: deliveryResult.statusCode,
+        attempt: 1,
+      });
+      return { id, status: "delivered" }; // Delivered successfully, no queue needed
     }
 
     // Failed: enqueue for retry
@@ -66,11 +78,20 @@ export class WebhookRelayService implements IWebhookRelayService {
       nextAttemptAt,
     });
 
+    insertDeliveryLog({
+      eventId: id,
+      status: "queued",
+      targetUrl: settings.targetUrl,
+      statusCode: deliveryResult.statusCode,
+      error: deliveryResult.error,
+      attempt: 1,
+    });
+
     logger.info(
       `Webhook ${id} queued for retry at ${new Date(nextAttemptAt).toISOString()}`
     );
 
-    return id;
+    return { id, status: "queued" };
   }
 
   /**
@@ -84,20 +105,37 @@ export class WebhookRelayService implements IWebhookRelayService {
       timeoutMs: this.config.requestTimeoutMs,
     });
 
+    const attemptNumber = item.attemptCount + 1;
+
     if (deliveryResult.success) {
       logger.info(
-        `Webhook ${item.id} delivered successfully on attempt ${item.attemptCount + 1}`
+        `Webhook ${item.id} delivered successfully on attempt ${attemptNumber}`
       );
-      updateQueueEventStatus(item.id, "delivered");
-      deleteQueueEvent(item.id); // Clean up delivered item
+      insertDeliveryLog({
+        eventId: item.id,
+        status: "delivered",
+        targetUrl: item.targetUrl,
+        statusCode: deliveryResult.statusCode,
+        attempt: attemptNumber,
+      });
+      deleteQueueEvent(item.id); // Clean up delivered item; history lives in delivery_log
       return;
     }
 
     // Delivery failed
     const error = deliveryResult.error || "Unknown error";
     logger.warn(
-      `Webhook ${item.id} delivery failed: ${error} (attempt ${item.attemptCount + 1}/${this.config.maxRetries})`
+      `Webhook ${item.id} delivery failed: ${error} (attempt ${attemptNumber}/${this.config.maxRetries})`
     );
+
+    insertDeliveryLog({
+      eventId: item.id,
+      status: "failed",
+      targetUrl: item.targetUrl,
+      statusCode: deliveryResult.statusCode,
+      error,
+      attempt: attemptNumber,
+    });
 
     // Check if should retry
     if (item.attemptCount >= this.config.maxRetries) {
@@ -147,6 +185,51 @@ export class WebhookRelayService implements IWebhookRelayService {
         );
       }
     }
+  }
+
+  /**
+   * Flush the entire pending queue immediately, ignoring each item's
+   * scheduled next_attempt_at. Used by the manual "send all now" action.
+   */
+  async flushQueue(): Promise<{
+    processed: number;
+    delivered: number;
+    failed: number;
+  }> {
+    const settings = getRelaySettings();
+    if (!settings || !settings.enabled) {
+      throw new Error("Relay service is not configured or disabled");
+    }
+
+    const items = getAllPendingQueueEvents();
+    let delivered = 0;
+    let failed = 0;
+
+    for (const item of items) {
+      try {
+        await this.attemptDelivery(item, settings);
+        // Re-read to determine the outcome of this attempt
+        const updated = getQueueEvent(item.id);
+        if (!updated) {
+          delivered++; // Deleted => delivered successfully
+        } else {
+          failed++; // Still queued or marked failed
+        }
+      } catch (error) {
+        failed++;
+        logger.error(
+          `Unexpected error flushing webhook ${item.id}: ${
+            error instanceof Error ? error.message : "Unknown error"
+          }`
+        );
+      }
+    }
+
+    logger.info(
+      `Manual flush processed ${items.length} item(s): ${delivered} delivered, ${failed} still pending/failed`
+    );
+
+    return { processed: items.length, delivered, failed };
   }
 
   /**

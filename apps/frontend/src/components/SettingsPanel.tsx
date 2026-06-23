@@ -112,7 +112,11 @@ export function SettingsPanel() {
               disabled
               aria-readonly="true"
             />
-            <small>Use this URL as the incoming webhook endpoint for external providers</small>
+            <small>
+              Use this URL as the incoming webhook endpoint for external providers.
+              <strong> Send a POST request with a JSON body</strong> — the entire body
+              is relayed to the target URL below (also via POST).
+            </small>
           </div>
 
           {/* Enable/Disable Toggle */}

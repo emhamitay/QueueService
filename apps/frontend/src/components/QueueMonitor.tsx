@@ -20,8 +20,13 @@ export function QueueMonitor() {
     startPolling,
     stopPolling,
     retryItem,
+    retryAll,
     clearFailed,
+    clearByStatus,
   } = useQueueStore();
+
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [isFlushing, setIsFlushing] = useState(false);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "pending" | "failed" | "delivered">("all");
@@ -58,6 +63,39 @@ export function QueueMonitor() {
     }
   };
 
+  const handleSendAll = async () => {
+    setActionMessage(null);
+    setIsFlushing(true);
+    try {
+      const result = await retryAll();
+      setActionMessage(
+        `Sent ${result.processed} item(s): ${result.delivered} delivered, ${result.failed} still pending.`
+      );
+      setTimeout(() => setActionMessage(null), 5000);
+    } catch {
+      // Error already in store
+    } finally {
+      setIsFlushing(false);
+    }
+  };
+
+  const handleClear = async (status: "pending" | "all") => {
+    const label = status === "all" ? "ALL" : "pending";
+    if (
+      confirm(
+        `Clear ${label} queue items? This is a dev action and cannot be undone.`
+      )
+    ) {
+      try {
+        const cleared = await clearByStatus(status);
+        setActionMessage(`Cleared ${cleared} ${label} item(s).`);
+        setTimeout(() => setActionMessage(null), 5000);
+      } catch {
+        // Error already in store
+      }
+    }
+  };
+
   const formatDate = (timestamp: number) => {
     return new Date(timestamp).toLocaleString();
   };
@@ -88,15 +126,34 @@ export function QueueMonitor() {
           <span className="polling-indicator">
             {isPolling ? "🔄 Polling" : "⏸ Paused"}
           </span>
+          <button
+            onClick={handleSendAll}
+            className="primary-btn"
+            disabled={isFlushing || pending === 0}
+            title="Attempt delivery of all pending items right now, ignoring the retry schedule"
+          >
+            {isFlushing ? "Sending..." : `Send All Now${pending ? ` (${pending})` : ""}`}
+          </button>
           {failed > 0 && (
             <button onClick={handleClearFailed} className="danger-btn">
               Clear Failed
+            </button>
+          )}
+          {pending > 0 && (
+            <button onClick={() => handleClear("pending")} className="danger-btn">
+              Clear Pending
+            </button>
+          )}
+          {total > 0 && (
+            <button onClick={() => handleClear("all")} className="danger-btn">
+              Clear All (dev)
             </button>
           )}
         </div>
       </div>
 
       {error && <div className="error-banner">{error}</div>}
+      {actionMessage && <div className="success-banner">{actionMessage}</div>}
 
       {isLoading && !items.length ? (
         <div className="loading">Loading queue...</div>
