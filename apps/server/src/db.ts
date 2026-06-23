@@ -489,6 +489,17 @@ export function deleteEventLogsOlderThan(cutoffMs: number): number {
   return (result.changes as number) || 0;
 }
 
+/**
+ * Delete event log entries, optionally filtered by type. With no filter,
+ * clears the entire log. Returns the number of deleted rows.
+ */
+export function deleteEventLogs(filter: EventLogFilter = {}): number {
+  const db = getDb();
+  const { clause, params } = buildEventLogWhere(filter);
+  const result = db.prepare(`DELETE FROM event_log ${clause}`).run(...params);
+  return (result.changes as number) || 0;
+}
+
 // ============================================================================
 // Helpers
 // ============================================================================

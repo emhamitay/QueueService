@@ -16,9 +16,10 @@ import type {
   EventLogResponse,
   EventLogType,
   DeliveryLogStatus,
+  ClearLogsResponse,
 } from "@queue/shared";
 import { loadConfig, getConfig, logConfig } from "./config";
-import { initializeDb, closeDb, getRelaySettings, setRelaySettings, listQueueEvents, countQueueEventsByStatus, getQueueEvent, deleteQueueEventsByStatus, deleteAllQueueEvents, insertEventLog, listEventLog, countEventLog, deleteEventLogsOlderThan } from "./db";
+import { initializeDb, closeDb, getRelaySettings, setRelaySettings, listQueueEvents, countQueueEventsByStatus, getQueueEvent, deleteQueueEventsByStatus, deleteAllQueueEvents, insertEventLog, listEventLog, countEventLog, deleteEventLogsOlderThan, deleteEventLogs } from "./db";
 import { authService } from "./services/AuthService";
 import { webhookRelayService } from "./services/WebhookRelayService";
 import { logger, validateUrl, validateUsername, validatePassword, generateId } from "./utils/index";
@@ -412,6 +413,30 @@ app.get("/admin/logs", (context: Context) => {
       items,
       total,
     } as EventLogResponse,
+  };
+});
+
+// Clear event log entries (dev). Optionally filter by ?type=incoming|delivery|error.
+app.post("/admin/logs/clear", (context: Context) => {
+  requireAuth(context);
+
+  const validTypes: EventLogType[] = ["incoming", "delivery", "error"];
+  const typeParam = context.query.type as string | undefined;
+
+  const filter: { type?: EventLogType } = {};
+  if (typeParam && validTypes.includes(typeParam as EventLogType)) {
+    filter.type = typeParam as EventLogType;
+  }
+
+  const cleared = deleteEventLogs(filter);
+  const label = filter.type ?? "all";
+  logger.info(`Admin cleared ${cleared} ${label} log entries`);
+
+  return {
+    data: {
+      cleared,
+      message: `Cleared ${cleared} ${label} log entr${cleared === 1 ? "y" : "ies"}`,
+    } as ClearLogsResponse,
   };
 });
 

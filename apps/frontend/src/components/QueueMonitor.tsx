@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { useQueueStore } from "../store/queueStore";
+import { useUiStore } from "../store/uiStore";
 
 export function QueueMonitor() {
   const {
@@ -28,6 +29,8 @@ export function QueueMonitor() {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [isFlushing, setIsFlushing] = useState(false);
 
+  const { focusedQueueId, clearFocus } = useUiStore();
+
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "pending" | "failed" | "delivered">("all");
 
@@ -39,6 +42,24 @@ export function QueueMonitor() {
       stopPolling();
     };
   }, [loadQueue, startPolling, stopPolling]);
+
+  // Deep-link from the Event Log: expand the focused item, or report that it
+  // is no longer in the queue (delivered/cleared) once loading has settled.
+  useEffect(() => {
+    if (!focusedQueueId) return;
+    const exists = items.some((item) => item.id === focusedQueueId);
+    if (exists) {
+      setExpandedId(focusedQueueId);
+      setFilter("all");
+      setActionMessage(null);
+      clearFocus();
+    } else if (!isLoading) {
+      setActionMessage(
+        `Item ${focusedQueueId.slice(0, 8)}… is no longer in the queue (delivered or cleared) — check the Event Log.`
+      );
+      clearFocus();
+    }
+  }, [focusedQueueId, items, isLoading, clearFocus]);
 
   const filteredItems =
     filter === "all"

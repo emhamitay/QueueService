@@ -3,14 +3,14 @@
  * Main authenticated page with navigation and content areas
  */
 
-import { useState } from "react";
 import { useAuthStore } from "../store/authStore";
+import { useUiStore } from "../store/uiStore";
 import { SettingsPanel } from "./SettingsPanel";
 import { QueueMonitor } from "./QueueMonitor";
 import { LogViewer } from "./LogViewer";
 
 export function Dashboard() {
-  const [tab, setTab] = useState<"queue" | "logs" | "settings">("queue");
+  const { tab, setTab } = useUiStore();
   const { user, logout } = useAuthStore();
 
   return (

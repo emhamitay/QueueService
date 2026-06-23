@@ -18,6 +18,7 @@ import type {
   EventLogResponse,
   EventLogType,
   DeliveryLogStatus,
+  ClearLogsResponse,
 } from "@queue/shared";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -203,6 +204,11 @@ class ApiClient {
     if (type) params.set("type", type);
     if (status) params.set("status", status);
     return this.request<EventLogResponse>("GET", `/admin/logs?${params.toString()}`);
+  }
+
+  async clearLogs(type?: EventLogType): Promise<ClearLogsResponse> {
+    const query = type ? `?type=${type}` : "";
+    return this.request<ClearLogsResponse>("POST", `/admin/logs/clear${query}`);
   }
 
   // ========================================================================

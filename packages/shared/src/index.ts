@@ -145,6 +145,11 @@ export type EventLogResponse = {
   total: number;
 };
 
+export type ClearLogsResponse = {
+  cleared: number;
+  message: string;
+};
+
 // ============================================================================
 // Admin Action Responses
 // ============================================================================

@@ -19,6 +19,7 @@ interface LogsState {
 
   loadLogs: () => Promise<void>;
   setTypeFilter: (filter: LogTypeFilter) => Promise<void>;
+  clearLogs: () => Promise<number>;
   clearError: () => void;
 }
 
@@ -53,6 +54,21 @@ export const useLogsStore = create<LogsState>((set, get) => ({
   setTypeFilter: async (filter) => {
     set({ typeFilter: filter });
     await get().loadLogs();
+  },
+
+  clearLogs: async () => {
+    try {
+      const { typeFilter } = get();
+      const result = await apiClient.clearLogs(
+        typeFilter === "all" ? undefined : typeFilter
+      );
+      await get().loadLogs();
+      return result.cleared;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to clear logs";
+      set({ error: message });
+      throw error;
+    }
   },
 
   clearError: () => set({ error: null }),
