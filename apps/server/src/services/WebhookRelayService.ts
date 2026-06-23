@@ -14,7 +14,7 @@ import {
   updateQueueEventNextAttempt,
   deleteQueueEvent,
   getRelaySettings,
-  insertDeliveryLog,
+  insertEventLog,
 } from "../db";
 import { deliveryClient } from "./DeliveryClient";
 import { retryScheduler } from "./RetryScheduler";
@@ -32,14 +32,14 @@ export class WebhookRelayService implements IWebhookRelayService {
    * or queued for later retry, so callers can report the real outcome.
    */
   async enqueueWebhook(
-    payload: unknown
+    payload: unknown,
+    id: string = generateId()
   ): Promise<{ id: string; status: "delivered" | "queued" }> {
     const settings = getRelaySettings();
     if (!settings || !settings.enabled) {
       throw new Error("Relay service is not configured or disabled");
     }
 
-    const id = generateId();
 
     // Try immediate delivery first
     const deliveryResult = await deliveryClient.send({
@@ -51,7 +51,9 @@ export class WebhookRelayService implements IWebhookRelayService {
 
     if (deliveryResult.success) {
       logger.info(`Webhook ${id} delivered immediately`);
-      insertDeliveryLog({
+      insertEventLog({
+        type: "delivery",
+        level: "info",
         eventId: id,
         status: "delivered",
         targetUrl: settings.targetUrl,
@@ -78,7 +80,9 @@ export class WebhookRelayService implements IWebhookRelayService {
       nextAttemptAt,
     });
 
-    insertDeliveryLog({
+    insertEventLog({
+      type: "delivery",
+      level: "warn",
       eventId: id,
       status: "queued",
       targetUrl: settings.targetUrl,
@@ -111,14 +115,16 @@ export class WebhookRelayService implements IWebhookRelayService {
       logger.info(
         `Webhook ${item.id} delivered successfully on attempt ${attemptNumber}`
       );
-      insertDeliveryLog({
+      insertEventLog({
+        type: "delivery",
+        level: "info",
         eventId: item.id,
         status: "delivered",
         targetUrl: item.targetUrl,
         statusCode: deliveryResult.statusCode,
         attempt: attemptNumber,
       });
-      deleteQueueEvent(item.id); // Clean up delivered item; history lives in delivery_log
+      deleteQueueEvent(item.id); // Clean up delivered item; history lives in event_log
       return;
     }
 
@@ -128,7 +134,9 @@ export class WebhookRelayService implements IWebhookRelayService {
       `Webhook ${item.id} delivery failed: ${error} (attempt ${attemptNumber}/${this.config.maxRetries})`
     );
 
-    insertDeliveryLog({
+    insertEventLog({
+      type: "delivery",
+      level: "warn",
       eventId: item.id,
       status: "failed",
       targetUrl: item.targetUrl,

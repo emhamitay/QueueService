@@ -1,34 +1,43 @@
 /**
- * Delivery Log Store (Zustand)
- * Loads the append-only delivery history (audit log)
+ * Event Log Store (Zustand)
+ * Loads the append-only event log (incoming / delivery / error history)
  */
 
 import { create } from "zustand";
-import type { DeliveryLogEntry } from "@queue/shared";
+import type { EventLogEntry, EventLogType } from "@queue/shared";
 import { apiClient } from "../api/client";
 
+export type LogTypeFilter = EventLogType | "all";
+
 interface LogsState {
-  items: DeliveryLogEntry[];
+  items: EventLogEntry[];
   total: number;
+  typeFilter: LogTypeFilter;
   isLoading: boolean;
   error: string | null;
   lastRefreshed: number | null;
 
-  loadLogs: (limit?: number, offset?: number) => Promise<void>;
+  loadLogs: () => Promise<void>;
+  setTypeFilter: (filter: LogTypeFilter) => Promise<void>;
   clearError: () => void;
 }
 
-export const useLogsStore = create<LogsState>((set) => ({
+export const useLogsStore = create<LogsState>((set, get) => ({
   items: [],
   total: 0,
+  typeFilter: "all",
   isLoading: false,
   error: null,
   lastRefreshed: null,
 
-  loadLogs: async (limit = 100, offset = 0) => {
+  loadLogs: async () => {
     set({ isLoading: true, error: null });
     try {
-      const response = await apiClient.getLogs(limit, offset);
+      const { typeFilter } = get();
+      const response = await apiClient.getLogs({
+        limit: 200,
+        type: typeFilter === "all" ? undefined : typeFilter,
+      });
       set({
         items: response.items,
         total: response.total,
@@ -39,6 +48,11 @@ export const useLogsStore = create<LogsState>((set) => ({
       const message = error instanceof Error ? error.message : "Failed to load logs";
       set({ isLoading: false, error: message });
     }
+  },
+
+  setTypeFilter: async (filter) => {
+    set({ typeFilter: filter });
+    await get().loadLogs();
   },
 
   clearError: () => set({ error: null }),

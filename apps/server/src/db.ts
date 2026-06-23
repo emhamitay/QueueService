@@ -8,7 +8,9 @@ import {
   QueueItem,
   QueueItemStatus,
   RelaySettings,
-  DeliveryLogEntry,
+  EventLogEntry,
+  EventLogType,
+  EventLogLevel,
   DeliveryLogStatus,
 } from "@queue/shared";
 
@@ -92,26 +94,40 @@ function createSchema() {
     ON queued_events(created_at DESC);
   `);
 
-  // Delivery Log table (append-only audit history of every delivery outcome).
-  // The queue itself only holds live work (pending/failed); this table is the
-  // "what happened" record and is pruned on a retention window.
+  // Event Log table (append-only audit history). Records incoming webhooks,
+  // delivery outcomes, and server errors. The queue itself only holds live
+  // work (pending/failed); this table is the "what happened" record and is
+  // pruned on a retention window.
+  // Replaces the earlier single-purpose delivery_log table.
+  db.exec(`DROP TABLE IF EXISTS delivery_log;`);
   db.exec(`
-    CREATE TABLE IF NOT EXISTS delivery_log (
+    CREATE TABLE IF NOT EXISTS event_log (
       id TEXT PRIMARY KEY,
-      event_id TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('delivered', 'failed', 'queued')),
-      target_url TEXT NOT NULL,
+      type TEXT NOT NULL CHECK(type IN ('incoming', 'delivery', 'error')),
+      level TEXT NOT NULL DEFAULT 'info' CHECK(level IN ('info', 'warn', 'error')),
+      event_id TEXT,
+      status TEXT CHECK(status IN ('delivered', 'failed', 'queued')),
+      message TEXT,
+      target_url TEXT,
       status_code INTEGER,
       error TEXT,
-      attempt INTEGER NOT NULL DEFAULT 1,
+      attempt INTEGER,
+      source TEXT,
+      payload TEXT,
       created_at INTEGER NOT NULL
     );
   `);
 
   // Index for log listing / retention pruning
   db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_delivery_log_created
-    ON delivery_log(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_event_log_created
+    ON event_log(created_at DESC);
+  `);
+
+  // Index for filtering by type
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_event_log_type
+    ON event_log(type, created_at DESC);
   `);
 }
 
@@ -356,75 +372,119 @@ export function deleteAllQueueEvents(): number {
 }
 
 // ============================================================================
-// Delivery Log Repository
+// Event Log Repository
 // ============================================================================
 
-export function insertDeliveryLog(entry: {
-  eventId: string;
-  status: DeliveryLogStatus;
-  targetUrl: string;
+export function insertEventLog(entry: {
+  type: EventLogType;
+  level?: EventLogLevel;
+  eventId?: string;
+  status?: DeliveryLogStatus;
+  message?: string;
+  targetUrl?: string;
   statusCode?: number;
   error?: string;
-  attempt: number;
+  attempt?: number;
+  source?: string;
+  payload?: unknown;
 }): void {
   const db = getDb();
   db.prepare(
     `
-    INSERT INTO delivery_log (id, event_id, status, target_url, status_code, error, attempt, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO event_log
+      (id, type, level, event_id, status, message, target_url, status_code, error, attempt, source, payload, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `
   ).run(
     crypto.randomUUID(),
-    entry.eventId,
-    entry.status,
-    entry.targetUrl,
+    entry.type,
+    entry.level ?? "info",
+    entry.eventId ?? null,
+    entry.status ?? null,
+    entry.message ?? null,
+    entry.targetUrl ?? null,
     entry.statusCode ?? null,
     entry.error ?? null,
-    entry.attempt,
+    entry.attempt ?? null,
+    entry.source ?? null,
+    entry.payload !== undefined ? JSON.stringify(entry.payload) : null,
     Date.now()
   );
 }
 
-export function listDeliveryLog(limit = 100, offset = 0): DeliveryLogEntry[] {
+type EventLogFilter = { type?: EventLogType; status?: DeliveryLogStatus };
+
+function buildEventLogWhere(filter: EventLogFilter): {
+  clause: string;
+  params: unknown[];
+} {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (filter.type) {
+    conditions.push("type = ?");
+    params.push(filter.type);
+  }
+  if (filter.status) {
+    conditions.push("status = ?");
+    params.push(filter.status);
+  }
+  const clause = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  return { clause, params };
+}
+
+export function listEventLog(
+  limit = 100,
+  offset = 0,
+  filter: EventLogFilter = {}
+): EventLogEntry[] {
   const db = getDb();
+  const { clause, params } = buildEventLogWhere(filter);
   const rows = db
     .prepare(
       `
-    SELECT * FROM delivery_log
+    SELECT * FROM event_log
+    ${clause}
     ORDER BY created_at DESC
     LIMIT ? OFFSET ?
   `
     )
-    .all(limit, offset) as Record<string, unknown>[];
+    .all(...params, limit, offset) as Record<string, unknown>[];
 
   return rows.map((row) => ({
     id: row.id as string,
-    eventId: row.event_id as string,
-    status: row.status as DeliveryLogStatus,
-    targetUrl: row.target_url as string,
+    type: row.type as EventLogType,
+    level: row.level as EventLogLevel,
+    eventId: (row.event_id as string | null) ?? undefined,
+    status: (row.status as DeliveryLogStatus | null) ?? undefined,
+    message: (row.message as string | null) ?? undefined,
+    targetUrl: (row.target_url as string | null) ?? undefined,
     statusCode: (row.status_code as number | null) ?? undefined,
     error: (row.error as string | null) ?? undefined,
-    attempt: row.attempt as number,
+    attempt: (row.attempt as number | null) ?? undefined,
+    source: (row.source as string | null) ?? undefined,
+    payload:
+      row.payload != null ? JSON.parse(row.payload as string) : undefined,
     createdAt: row.created_at as number,
   }));
 }
 
-export function countDeliveryLog(): number {
+export function countEventLog(filter: EventLogFilter = {}): number {
   const db = getDb();
+  const { clause, params } = buildEventLogWhere(filter);
   const row = db
-    .prepare("SELECT COUNT(*) as count FROM delivery_log")
-    .get() as { count: number };
+    .prepare(`SELECT COUNT(*) as count FROM event_log ${clause}`)
+    .get(...params) as { count: number };
   return row.count;
 }
 
 /**
- * Delete delivery log entries older than the given cutoff timestamp.
+ * Delete event log entries older than the given cutoff timestamp.
  * Returns the number of pruned rows.
  */
-export function deleteDeliveryLogsOlderThan(cutoffMs: number): number {
+export function deleteEventLogsOlderThan(cutoffMs: number): number {
   const db = getDb();
   const result = db
-    .prepare("DELETE FROM delivery_log WHERE created_at < ?")
+    .prepare("DELETE FROM event_log WHERE created_at < ?")
     .run(cutoffMs);
   return (result.changes as number) || 0;
 }

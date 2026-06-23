@@ -118,7 +118,8 @@ export interface IRetryScheduler {
  */
 export interface IWebhookRelayService {
   enqueueWebhook(
-    payload: unknown
+    payload: unknown,
+    id?: string
   ): Promise<{ id: string; status: "delivered" | "queued" }>;
 
   attemptDelivery(item: QueueItem, settings: RelaySettings): Promise<void>;

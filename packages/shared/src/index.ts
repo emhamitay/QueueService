@@ -110,24 +110,38 @@ export type WebhookIngestResponse = {
 };
 
 // ============================================================================
-// Delivery Log (Append-only audit history)
+// Event Log (Append-only audit history)
 // ============================================================================
 
+// What kind of event a log row records.
+//  - incoming: a webhook arrived on /api/hook (optionally carries the payload)
+//  - delivery: a delivery attempt outcome (delivered / failed / queued)
+//  - error:    an unexpected server error
+export type EventLogType = "incoming" | "delivery" | "error";
+
+export type EventLogLevel = "info" | "warn" | "error";
+
+// Status of a delivery-type entry.
 export type DeliveryLogStatus = "delivered" | "failed" | "queued";
 
-export type DeliveryLogEntry = {
+export type EventLogEntry = {
   id: string;
-  eventId: string; // The queue item / webhook id this entry refers to
-  status: DeliveryLogStatus;
-  targetUrl: string;
+  type: EventLogType;
+  level: EventLogLevel;
+  eventId?: string; // The queue item / webhook id this entry refers to
+  status?: DeliveryLogStatus; // For delivery-type entries
+  message?: string; // Human-readable detail (incoming / error entries)
+  targetUrl?: string;
   statusCode?: number;
   error?: string;
-  attempt: number; // Attempt number (1-based) this outcome corresponds to
+  attempt?: number; // Attempt number (1-based) for delivery entries
+  source?: string; // Client IP / origin for incoming entries
+  payload?: unknown; // Stored on incoming entries when LOG_PAYLOADS is enabled
   createdAt: number;
 };
 
-export type DeliveryLogResponse = {
-  items: DeliveryLogEntry[];
+export type EventLogResponse = {
+  items: EventLogEntry[];
   total: number;
 };
 

@@ -15,7 +15,9 @@ import type {
   RetryAllResponse,
   ClearQueueResponse,
   ClearQueueStatus,
-  DeliveryLogResponse,
+  EventLogResponse,
+  EventLogType,
+  DeliveryLogStatus,
 } from "@queue/shared";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -182,14 +184,25 @@ class ApiClient {
   }
 
   // ========================================================================
-  // Delivery Log API
+  // Event Log API
   // ========================================================================
 
-  async getLogs(limit = 100, offset = 0): Promise<DeliveryLogResponse> {
-    return this.request<DeliveryLogResponse>(
-      "GET",
-      `/admin/logs?limit=${limit}&offset=${offset}`
-    );
+  async getLogs(
+    options: {
+      limit?: number;
+      offset?: number;
+      type?: EventLogType;
+      status?: DeliveryLogStatus;
+    } = {}
+  ): Promise<EventLogResponse> {
+    const { limit = 100, offset = 0, type, status } = options;
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (type) params.set("type", type);
+    if (status) params.set("status", status);
+    return this.request<EventLogResponse>("GET", `/admin/logs?${params.toString()}`);
   }
 
   // ========================================================================
