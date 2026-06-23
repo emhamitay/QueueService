@@ -3,13 +3,14 @@
  * Main authenticated page with navigation and content areas
  */
 
-import { useState } from "react";
 import { useAuthStore } from "../store/authStore";
+import { useUiStore } from "../store/uiStore";
 import { SettingsPanel } from "./SettingsPanel";
 import { QueueMonitor } from "./QueueMonitor";
+import { LogViewer } from "./LogViewer";
 
 export function Dashboard() {
-  const [tab, setTab] = useState<"queue" | "settings">("queue");
+  const { tab, setTab } = useUiStore();
   const { user, logout } = useAuthStore();
 
   return (
@@ -37,6 +38,12 @@ export function Dashboard() {
           📋 Queue Monitor
         </button>
         <button
+          className={`nav-tab ${tab === "logs" ? "active" : ""}`}
+          onClick={() => setTab("logs")}
+        >
+          📜 Delivery Log
+        </button>
+        <button
           className={`nav-tab ${tab === "settings" ? "active" : ""}`}
           onClick={() => setTab("settings")}
         >
@@ -47,6 +54,7 @@ export function Dashboard() {
       {/* Content Area */}
       <main className="dashboard-content">
         {tab === "queue" && <QueueMonitor />}
+        {tab === "logs" && <LogViewer />}
         {tab === "settings" && <SettingsPanel />}
       </main>
     </div>

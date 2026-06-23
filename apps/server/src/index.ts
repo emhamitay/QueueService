@@ -10,12 +10,16 @@ import type {
   QueueItemDetailResponse,
   ApiErrorResponse,
   WebhookIngestResponse,
-  WebhookIngestRequest,
   RetryNowResponse,
+  RetryAllResponse,
   ClearQueueResponse,
+  EventLogResponse,
+  EventLogType,
+  DeliveryLogStatus,
+  ClearLogsResponse,
 } from "@queue/shared";
 import { loadConfig, getConfig, logConfig } from "./config";
-import { initializeDb, closeDb, getRelaySettings, setRelaySettings, listQueueEvents, countQueueEventsByStatus, getQueueEvent, deleteQueueEventsByStatus } from "./db";
+import { initializeDb, closeDb, getRelaySettings, setRelaySettings, listQueueEvents, countQueueEventsByStatus, getQueueEvent, deleteQueueEventsByStatus, deleteAllQueueEvents, insertEventLog, listEventLog, countEventLog, deleteEventLogsOlderThan, deleteEventLogs } from "./db";
 import { authService } from "./services/AuthService";
 import { webhookRelayService } from "./services/WebhookRelayService";
 import { logger, validateUrl, validateUsername, validatePassword, generateId } from "./utils/index";
@@ -41,6 +45,23 @@ const app = new Elysia()
     // Global error handler
     const errorMsg = error instanceof Error ? error.message : String(error);
     logger.error(`Error: ${errorMsg}`);
+
+    // Persist genuine server errors (5xx / non-AppError) to the event log.
+    // Expected client errors (validation, auth 4xx) are skipped to avoid noise.
+    const isServerError = !(error instanceof AppError) || error.statusCode >= 500;
+    if (isServerError) {
+      try {
+        insertEventLog({
+          type: "error",
+          level: "error",
+          message: errorMsg,
+          statusCode: error instanceof AppError ? error.statusCode : 500,
+          error: error instanceof AppError ? error.code : "INTERNAL_ERROR",
+        });
+      } catch {
+        // Never let logging failures mask the original error
+      }
+    }
 
     if (error instanceof AppError) {
       set.status = error.statusCode;
@@ -144,22 +165,45 @@ app.get("/auth/verify", (context: Context) => {
 // ============================================================================
 
 app.post("/api/hook", async (context: Context) => {
-  const body = await context.body as WebhookIngestRequest;
+  // The entire request body is the payload — providers POST raw JSON, so we
+  // relay it as-is rather than requiring a { payload: ... } wrapper.
+  const payload = await context.body;
 
-  if (!body.payload) {
-    throw new ValidationError("Missing payload in request body");
+  if (payload === undefined || payload === null || payload === "") {
+    throw new ValidationError("Missing request body");
   }
 
-  try {
-    const id = await webhookRelayService.enqueueWebhook(body.payload);
+  // Generate the id up front so the incoming-request log entry and the
+  // delivery log entries all share the same event id.
+  const id = generateId();
+  const source =
+    context.headers["x-forwarded-for"] ||
+    context.headers["x-real-ip"] ||
+    "direct";
 
-    logger.info(`Webhook ${id} ingested`);
+  insertEventLog({
+    type: "incoming",
+    level: "info",
+    eventId: id,
+    message: "Webhook received on /api/hook",
+    source,
+    // Stored only when LOG_PAYLOADS is enabled (lead backup).
+    payload: config.logPayloads ? payload : undefined,
+  });
+
+  try {
+    const { status } = await webhookRelayService.enqueueWebhook(payload, id);
+
+    logger.info(`Webhook ${id} ingested (${status})`);
 
     return {
       data: {
         id,
-        status: "queued",
-        message: "Webhook accepted and queued for delivery",
+        status,
+        message:
+          status === "delivered"
+            ? "Webhook delivered to target immediately"
+            : "Target unreachable — webhook queued for retry",
       } as WebhookIngestResponse,
     };
   } catch (error) {
@@ -293,13 +337,16 @@ app.post(
     requireAuth(context);
 
     const status = (context.query.status as string) || "failed";
-    const validStatuses = ["pending", "delivered", "failed"];
+    const validStatuses = ["pending", "delivered", "failed", "all"];
 
     if (!validStatuses.includes(status)) {
       throw new ValidationError(`Invalid status: ${status}`);
     }
 
-    const cleared = deleteQueueEventsByStatus(status as any);
+    const cleared =
+      status === "all"
+        ? deleteAllQueueEvents()
+        : deleteQueueEventsByStatus(status as any);
 
     logger.info(`Admin cleared ${cleared} ${status} queue items`);
 
@@ -311,6 +358,87 @@ app.post(
     };
   }
 );
+
+// Manually flush the entire pending queue right now, ignoring the schedule.
+app.post("/admin/queue/retry-all", async (context: Context) => {
+  requireAuth(context);
+
+  try {
+    const result = await webhookRelayService.flushQueue();
+
+    return {
+      data: {
+        ...result,
+        message: `Processed ${result.processed} item(s): ${result.delivered} delivered, ${result.failed} still pending`,
+      } as RetryAllResponse,
+    };
+  } catch (error) {
+    logger.error(
+      `Manual flush failed: ${error instanceof Error ? error.message : "Unknown error"}`
+    );
+    throw new Error("Flush failed");
+  }
+});
+
+// ============================================================================
+// Event Log Endpoint (Protected)
+// ============================================================================
+
+app.get("/admin/logs", (context: Context) => {
+  requireAuth(context);
+
+  const limit = Math.min(parseInt(context.query.limit as string) || 100, 200);
+  const offset = parseInt(context.query.offset as string) || 0;
+
+  // Optional filters
+  const validTypes: EventLogType[] = ["incoming", "delivery", "error"];
+  const validStatuses: DeliveryLogStatus[] = ["delivered", "failed", "queued"];
+
+  const typeParam = context.query.type as string | undefined;
+  const statusParam = context.query.status as string | undefined;
+
+  const filter: { type?: EventLogType; status?: DeliveryLogStatus } = {};
+  if (typeParam && validTypes.includes(typeParam as EventLogType)) {
+    filter.type = typeParam as EventLogType;
+  }
+  if (statusParam && validStatuses.includes(statusParam as DeliveryLogStatus)) {
+    filter.status = statusParam as DeliveryLogStatus;
+  }
+
+  const items = listEventLog(limit, offset, filter);
+  const total = countEventLog(filter);
+
+  return {
+    data: {
+      items,
+      total,
+    } as EventLogResponse,
+  };
+});
+
+// Clear event log entries (dev). Optionally filter by ?type=incoming|delivery|error.
+app.post("/admin/logs/clear", (context: Context) => {
+  requireAuth(context);
+
+  const validTypes: EventLogType[] = ["incoming", "delivery", "error"];
+  const typeParam = context.query.type as string | undefined;
+
+  const filter: { type?: EventLogType } = {};
+  if (typeParam && validTypes.includes(typeParam as EventLogType)) {
+    filter.type = typeParam as EventLogType;
+  }
+
+  const cleared = deleteEventLogs(filter);
+  const label = filter.type ?? "all";
+  logger.info(`Admin cleared ${cleared} ${label} log entries`);
+
+  return {
+    data: {
+      cleared,
+      message: `Cleared ${cleared} ${label} log entr${cleared === 1 ? "y" : "ies"}`,
+    } as ClearLogsResponse,
+  };
+});
 
 // ============================================================================
 // Retry Worker: Processes pending queue items periodically
@@ -328,6 +456,13 @@ async function startRetryWorker() {
   const interval = setInterval(async () => {
     try {
       await webhookRelayService.processRetryQueue();
+
+      // Prune event log entries older than the retention window
+      const cutoff = Date.now() - config.logRetentionMs;
+      const pruned = deleteEventLogsOlderThan(cutoff);
+      if (pruned > 0) {
+        logger.info(`Pruned ${pruned} event log entry(ies) older than retention window`);
+      }
     } catch (error) {
       logger.error(
         `Retry worker error: ${error instanceof Error ? error.message : "Unknown error"}`

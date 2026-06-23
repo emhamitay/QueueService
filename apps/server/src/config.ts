@@ -19,6 +19,8 @@ interface ServerConfig {
   retryBackoffMultiplier: number;
   maxRetries: number;
   requestTimeoutMs: number;
+  logRetentionMs: number;
+  logPayloads: boolean;
 }
 
 let config: ServerConfig | null = null;
@@ -125,6 +127,13 @@ export function loadConfig(): ServerConfig {
       process.env.REQUEST_TIMEOUT_MS || (30 * 1000).toString(),
       10
     ), // 30 seconds
+    logRetentionMs: parseInt(
+      process.env.LOG_RETENTION_MS || (30 * 24 * 60 * 60 * 1000).toString(),
+      10
+    ), // 30 days default: delivery log entries older than this are pruned
+    // Store the incoming webhook payload on the log entry (lead backup).
+    // Default on; set LOG_PAYLOADS=false to keep the log metadata-only (no PII).
+    logPayloads: (process.env.LOG_PAYLOADS || "true").toLowerCase() !== "false",
   };
 
   // Validate numeric ranges
@@ -169,4 +178,6 @@ export function logConfig(): void {
   console.log(`  Retry Interval: ${cfg.retryIntervalMs}ms`);
   console.log(`  Max Retries: ${cfg.maxRetries}`);
   console.log(`  Request Timeout: ${cfg.requestTimeoutMs}ms`);
+  console.log(`  Log Retention: ${cfg.logRetentionMs}ms`);
+  console.log(`  Log Payloads: ${cfg.logPayloads}`);
 }

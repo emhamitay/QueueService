@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { useQueueStore } from "../store/queueStore";
+import { useUiStore } from "../store/uiStore";
 
 export function QueueMonitor() {
   const {
@@ -20,8 +21,15 @@ export function QueueMonitor() {
     startPolling,
     stopPolling,
     retryItem,
+    retryAll,
     clearFailed,
+    clearByStatus,
   } = useQueueStore();
+
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [isFlushing, setIsFlushing] = useState(false);
+
+  const { focusedQueueId, clearFocus } = useUiStore();
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "pending" | "failed" | "delivered">("all");
@@ -34,6 +42,24 @@ export function QueueMonitor() {
       stopPolling();
     };
   }, [loadQueue, startPolling, stopPolling]);
+
+  // Deep-link from the Event Log: expand the focused item, or report that it
+  // is no longer in the queue (delivered/cleared) once loading has settled.
+  useEffect(() => {
+    if (!focusedQueueId) return;
+    const exists = items.some((item) => item.id === focusedQueueId);
+    if (exists) {
+      setExpandedId(focusedQueueId);
+      setFilter("all");
+      setActionMessage(null);
+      clearFocus();
+    } else if (!isLoading) {
+      setActionMessage(
+        `Item ${focusedQueueId.slice(0, 8)}… is no longer in the queue (delivered or cleared) — check the Event Log.`
+      );
+      clearFocus();
+    }
+  }, [focusedQueueId, items, isLoading, clearFocus]);
 
   const filteredItems =
     filter === "all"
@@ -52,6 +78,39 @@ export function QueueMonitor() {
     if (confirm("Clear all failed items? This cannot be undone.")) {
       try {
         await clearFailed();
+      } catch {
+        // Error already in store
+      }
+    }
+  };
+
+  const handleSendAll = async () => {
+    setActionMessage(null);
+    setIsFlushing(true);
+    try {
+      const result = await retryAll();
+      setActionMessage(
+        `Sent ${result.processed} item(s): ${result.delivered} delivered, ${result.failed} still pending.`
+      );
+      setTimeout(() => setActionMessage(null), 5000);
+    } catch {
+      // Error already in store
+    } finally {
+      setIsFlushing(false);
+    }
+  };
+
+  const handleClear = async (status: "pending" | "all") => {
+    const label = status === "all" ? "ALL" : "pending";
+    if (
+      confirm(
+        `Clear ${label} queue items? This is a dev action and cannot be undone.`
+      )
+    ) {
+      try {
+        const cleared = await clearByStatus(status);
+        setActionMessage(`Cleared ${cleared} ${label} item(s).`);
+        setTimeout(() => setActionMessage(null), 5000);
       } catch {
         // Error already in store
       }
@@ -88,15 +147,34 @@ export function QueueMonitor() {
           <span className="polling-indicator">
             {isPolling ? "🔄 Polling" : "⏸ Paused"}
           </span>
+          <button
+            onClick={handleSendAll}
+            className="primary-btn"
+            disabled={isFlushing || pending === 0}
+            title="Attempt delivery of all pending items right now, ignoring the retry schedule"
+          >
+            {isFlushing ? "Sending..." : `Send All Now${pending ? ` (${pending})` : ""}`}
+          </button>
           {failed > 0 && (
             <button onClick={handleClearFailed} className="danger-btn">
               Clear Failed
+            </button>
+          )}
+          {pending > 0 && (
+            <button onClick={() => handleClear("pending")} className="danger-btn">
+              Clear Pending
+            </button>
+          )}
+          {total > 0 && (
+            <button onClick={() => handleClear("all")} className="danger-btn">
+              Clear All (dev)
             </button>
           )}
         </div>
       </div>
 
       {error && <div className="error-banner">{error}</div>}
+      {actionMessage && <div className="success-banner">{actionMessage}</div>}
 
       {isLoading && !items.length ? (
         <div className="loading">Loading queue...</div>

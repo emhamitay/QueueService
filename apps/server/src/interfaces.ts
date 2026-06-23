@@ -117,11 +117,16 @@ export interface IRetryScheduler {
  * Service for webhook relay business logic
  */
 export interface IWebhookRelayService {
-  enqueueWebhook(payload: unknown): Promise<string>;
+  enqueueWebhook(
+    payload: unknown,
+    id?: string
+  ): Promise<{ id: string; status: "delivered" | "queued" }>;
 
   attemptDelivery(item: QueueItem, settings: RelaySettings): Promise<void>;
 
   processRetryQueue(): Promise<void>;
+
+  flushQueue(): Promise<{ processed: number; delivered: number; failed: number }>;
 }
 
 // ============================================================================

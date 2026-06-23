@@ -99,13 +99,54 @@ export type QueueItemDetailResponse = {
 // Webhook Hook Request (Incoming from Facebook/Google etc.)
 // ============================================================================
 
-export type WebhookIngestRequest = {
-  payload: unknown; // Will be relayed to target URL
-};
+// The whole request body is treated as the payload and relayed to the target
+// URL as-is. Providers send raw JSON, so we don't require a wrapper field.
+export type WebhookIngestRequest = unknown;
 
 export type WebhookIngestResponse = {
   id: string;
   status: "queued" | "delivered" | "error";
+  message: string;
+};
+
+// ============================================================================
+// Event Log (Append-only audit history)
+// ============================================================================
+
+// What kind of event a log row records.
+//  - incoming: a webhook arrived on /api/hook (optionally carries the payload)
+//  - delivery: a delivery attempt outcome (delivered / failed / queued)
+//  - error:    an unexpected server error
+export type EventLogType = "incoming" | "delivery" | "error";
+
+export type EventLogLevel = "info" | "warn" | "error";
+
+// Status of a delivery-type entry.
+export type DeliveryLogStatus = "delivered" | "failed" | "queued";
+
+export type EventLogEntry = {
+  id: string;
+  type: EventLogType;
+  level: EventLogLevel;
+  eventId?: string; // The queue item / webhook id this entry refers to
+  status?: DeliveryLogStatus; // For delivery-type entries
+  message?: string; // Human-readable detail (incoming / error entries)
+  targetUrl?: string;
+  statusCode?: number;
+  error?: string;
+  attempt?: number; // Attempt number (1-based) for delivery entries
+  source?: string; // Client IP / origin for incoming entries
+  payload?: unknown; // Stored on incoming entries when LOG_PAYLOADS is enabled
+  createdAt: number;
+};
+
+export type EventLogResponse = {
+  items: EventLogEntry[];
+  total: number;
+};
+
+export type ClearLogsResponse = {
+  cleared: number;
   message: string;
 };
 
@@ -117,6 +158,16 @@ export type RetryNowResponse = {
   success: boolean;
   message: string;
 };
+
+export type RetryAllResponse = {
+  processed: number;
+  delivered: number;
+  failed: number;
+  message: string;
+};
+
+// Status of "all" clears every queue item regardless of status.
+export type ClearQueueStatus = "pending" | "delivered" | "failed" | "all";
 
 export type ClearQueueResponse = {
   cleared: number;

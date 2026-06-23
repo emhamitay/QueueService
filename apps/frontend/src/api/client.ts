@@ -12,6 +12,13 @@ import type {
   UpdateRelaySettingsRequest,
   QueueListResponse,
   QueueItemDetailResponse,
+  RetryAllResponse,
+  ClearQueueResponse,
+  ClearQueueStatus,
+  EventLogResponse,
+  EventLogType,
+  DeliveryLogStatus,
+  ClearLogsResponse,
 } from "@queue/shared";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -166,8 +173,42 @@ class ApiClient {
     return this.request("POST", `/admin/queue/${id}/retry`);
   }
 
-  async clearQueue(status: "pending" | "delivered" | "failed" = "failed") {
-    return this.request("POST", `/admin/queue/clear?status=${status}`);
+  async retryAllQueue(): Promise<RetryAllResponse> {
+    return this.request<RetryAllResponse>("POST", "/admin/queue/retry-all");
+  }
+
+  async clearQueue(status: ClearQueueStatus = "failed"): Promise<ClearQueueResponse> {
+    return this.request<ClearQueueResponse>(
+      "POST",
+      `/admin/queue/clear?status=${status}`
+    );
+  }
+
+  // ========================================================================
+  // Event Log API
+  // ========================================================================
+
+  async getLogs(
+    options: {
+      limit?: number;
+      offset?: number;
+      type?: EventLogType;
+      status?: DeliveryLogStatus;
+    } = {}
+  ): Promise<EventLogResponse> {
+    const { limit = 100, offset = 0, type, status } = options;
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (type) params.set("type", type);
+    if (status) params.set("status", status);
+    return this.request<EventLogResponse>("GET", `/admin/logs?${params.toString()}`);
+  }
+
+  async clearLogs(type?: EventLogType): Promise<ClearLogsResponse> {
+    const query = type ? `?type=${type}` : "";
+    return this.request<ClearLogsResponse>("POST", `/admin/logs/clear${query}`);
   }
 
   // ========================================================================
