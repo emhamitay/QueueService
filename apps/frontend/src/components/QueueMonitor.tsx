@@ -1,0 +1,208 @@
+/**
+ * Queue Monitor Component
+ * Displays pending, delivered, and failed webhook items
+ */
+
+import { useEffect, useState } from "react";
+import { useQueueStore } from "../store/queueStore";
+
+export function QueueMonitor() {
+  const {
+    items,
+    total,
+    pending,
+    delivered,
+    failed,
+    isLoading,
+    isPolling,
+    error,
+    loadQueue,
+    startPolling,
+    stopPolling,
+    retryItem,
+    clearFailed,
+  } = useQueueStore();
+
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<"all" | "pending" | "failed" | "delivered">("all");
+
+  useEffect(() => {
+    loadQueue();
+    startPolling(30000); // Poll every 30 seconds
+
+    return () => {
+      stopPolling();
+    };
+  }, [loadQueue, startPolling, stopPolling]);
+
+  const filteredItems =
+    filter === "all"
+      ? items
+      : items.filter((item) => item.status === filter);
+
+  const handleRetry = async (id: string) => {
+    try {
+      await retryItem(id);
+    } catch {
+      // Error already in store
+    }
+  };
+
+  const handleClearFailed = async () => {
+    if (confirm("Clear all failed items? This cannot be undone.")) {
+      try {
+        await clearFailed();
+      } catch {
+        // Error already in store
+      }
+    }
+  };
+
+  const formatDate = (timestamp: number) => {
+    return new Date(timestamp).toLocaleString();
+  };
+
+  return (
+    <div className="queue-monitor">
+      <div className="queue-header">
+        <h2>Queue Monitor</h2>
+        <div className="queue-stats">
+          <div className="stat">
+            <span className="stat-value">{pending}</span>
+            <span className="stat-label">Pending</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{delivered}</span>
+            <span className="stat-label">Delivered</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{failed}</span>
+            <span className="stat-label">Failed</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{total}</span>
+            <span className="stat-label">Total</span>
+          </div>
+        </div>
+        <div className="queue-controls">
+          <span className="polling-indicator">
+            {isPolling ? "🔄 Polling" : "⏸ Paused"}
+          </span>
+          {failed > 0 && (
+            <button onClick={handleClearFailed} className="danger-btn">
+              Clear Failed
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && <div className="error-banner">{error}</div>}
+
+      {isLoading && !items.length ? (
+        <div className="loading">Loading queue...</div>
+      ) : items.length === 0 ? (
+        <div className="empty-state">
+          <p>No queue items</p>
+        </div>
+      ) : (
+        <>
+          {/* Filter Tabs */}
+          <div className="filter-tabs">
+            {["all", "pending", "delivered", "failed"].map((status) => (
+              <button
+                key={status}
+                className={`filter-tab ${filter === status ? "active" : ""}`}
+                onClick={() => setFilter(status as any)}
+              >
+                {status.charAt(0).toUpperCase() + status.slice(1)} ({
+                  status === "all"
+                    ? total
+                    : status === "pending"
+                      ? pending
+                      : status === "delivered"
+                        ? delivered
+                        : failed
+                })
+              </button>
+            ))}
+          </div>
+
+          {/* Queue Items Table */}
+          <div className="queue-table-container">
+            <table className="queue-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th>Attempts</th>
+                  <th>Last Error</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredItems.map((item) => (
+                  <tbody key={item.id}>
+                    <tr
+                      className="queue-row"
+                      onClick={() =>
+                        setExpandedId(expandedId === item.id ? null : item.id)
+                      }
+                    >
+                      <td className="id-cell">
+                        <code>{item.id.slice(0, 8)}...</code>
+                      </td>
+                      <td>
+                        <span className={`badge badge-${item.status}`}>
+                          {item.status}
+                        </span>
+                      </td>
+                      <td className="date-cell">{formatDate(item.createdAt)}</td>
+                      <td className="attempts-cell">
+                        {item.attemptCount} / {item.maxRetries}
+                      </td>
+                      <td className="error-cell">
+                        {item.lastError ? item.lastError.slice(0, 40) : "—"}
+                      </td>
+                      <td className="actions-cell">
+                        {item.status === "pending" && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRetry(item.id);
+                            }}
+                            className="small-btn"
+                          >
+                            Retry Now
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+
+                    {/* Expanded Payload Preview */}
+                    {expandedId === item.id && (
+                      <tr className="expanded-row">
+                        <td colSpan={6}>
+                          <div className="payload-preview">
+                            <h4>Payload:</h4>
+                            <pre>{JSON.stringify(item.payload, null, 2)}</pre>
+                            <p className="payload-meta">
+                              Next attempt:{" "}
+                              {item.nextAttemptAt
+                                ? formatDate(item.nextAttemptAt)
+                                : "—"}
+                            </p>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

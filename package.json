@@ -1,0 +1,16 @@
+{
+  "name": "queue-service",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "concurrently \"bun run dev:server\" \"bun run dev:frontend\"",
+    "dev:server": "bun run --cwd apps/server dev",
+    "dev:frontend": "bun run --cwd apps/frontend dev",
+    "build:server": "bun run --cwd apps/server build",
+    "build:frontend": "bun run --cwd apps/frontend build",
+    "start:server": "bun run --cwd apps/server start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  }
+}

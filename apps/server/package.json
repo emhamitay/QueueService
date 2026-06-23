@@ -1,0 +1,19 @@
+{
+  "name": "@queue/server",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --hot src/index.ts",
+    "build": "bun build src/index.ts --outdir dist --target bun --minify",
+    "start": "bun dist/index.js"
+  },
+  "dependencies": {
+    "@elysiajs/cors": "latest",
+    "@queue/shared": "workspace:*",
+    "elysia": "latest"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}
