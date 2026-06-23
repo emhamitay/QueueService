@@ -3,9 +3,11 @@
  * Allows admin to configure relay target URL and extra parameters
  */
 
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useSettingsStore } from "../store/settingsStore";
 import { getQueueHookUrl } from "../api/client";
+
+const JsonEditor = lazy(() => import("./JsonEditor"));
 
 export function SettingsPanel() {
   const queueHookUrl = getQueueHookUrl();
@@ -17,6 +19,8 @@ export function SettingsPanel() {
   const [headersJson, setHeadersJson] = useState("{}");
   const [enabled, setEnabled] = useState(true);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [extraParamsError, setExtraParamsError] = useState<string | null>(null);
+  const [headersError, setHeadersError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -150,35 +154,43 @@ export function SettingsPanel() {
           {/* Extra Parameters */}
           <div className="form-group">
             <label htmlFor="extraParams">Extra Parameters (JSON)</label>
-            <textarea
-              id="extraParams"
-              value={extraParamsJson}
-              onChange={(e) => setExtraParamsJson(e.target.value)}
-              rows={6}
-              disabled={isSaving}
-              placeholder='{\n  "api_key": "your-key"\n}'
-            />
+            <Suspense fallback={<div className="loading">Loading editor…</div>}>
+              <JsonEditor
+                value={extraParamsJson}
+                onChange={setExtraParamsJson}
+                onValidate={setExtraParamsError}
+                rows={6}
+                disabled={isSaving}
+              />
+            </Suspense>
+            {extraParamsError && (
+              <small className="field-error">Invalid JSON: {extraParamsError}</small>
+            )}
             <small>These will be added under "meta" in the forwarded payload</small>
           </div>
 
           {/* Headers */}
           <div className="form-group">
             <label htmlFor="headers">Additional Headers (JSON)</label>
-            <textarea
-              id="headers"
-              value={headersJson}
-              onChange={(e) => setHeadersJson(e.target.value)}
-              rows={4}
-              disabled={isSaving}
-              placeholder='{\n  "Authorization": "Bearer token"\n}'
-            />
+            <Suspense fallback={<div className="loading">Loading editor…</div>}>
+              <JsonEditor
+                value={headersJson}
+                onChange={setHeadersJson}
+                onValidate={setHeadersError}
+                rows={4}
+                disabled={isSaving}
+              />
+            </Suspense>
+            {headersError && (
+              <small className="field-error">Invalid JSON: {headersError}</small>
+            )}
             <small>Extra HTTP headers to include in requests</small>
           </div>
 
           <button
             type="button"
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || !!extraParamsError || !!headersError}
             className="primary-btn"
           >
             {isSaving ? "Saving..." : "Save Settings"}

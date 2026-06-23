@@ -258,9 +258,17 @@ export class WebhookRelayService implements IWebhookRelayService {
         ? (payload as Record<string, unknown>)
         : {};
 
+    // Merge into any existing "meta" rather than replacing it, so an
+    // incoming payload that already carries a "meta" object is preserved.
+    const existingMeta =
+      typeof payloadObj.meta === "object" && payloadObj.meta !== null
+        ? (payloadObj.meta as Record<string, unknown>)
+        : {};
+
     return {
       ...payloadObj,
       meta: {
+        ...existingMeta,
         ...settings.extraParams,
       },
     };
