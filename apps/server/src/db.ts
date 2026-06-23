@@ -4,7 +4,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import {
+import type {
   QueueItem,
   QueueItemStatus,
   RelaySettings,
@@ -416,10 +416,10 @@ type EventLogFilter = { type?: EventLogType; status?: DeliveryLogStatus };
 
 function buildEventLogWhere(filter: EventLogFilter): {
   clause: string;
-  params: unknown[];
+  params: string[];
 } {
   const conditions: string[] = [];
-  const params: unknown[] = [];
+  const params: string[] = [];
   if (filter.type) {
     conditions.push("type = ?");
     params.push(filter.type);

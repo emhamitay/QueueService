@@ -3,8 +3,8 @@
  * Orchestrates webhook ingest, delivery attempts, and retry logic
  */
 
-import { IWebhookRelayService } from "../interfaces";
-import { QueueItem, RelaySettings } from "@queue/shared";
+import type { IWebhookRelayService } from "../interfaces";
+import type { QueueItem, RelaySettings } from "@queue/shared";
 import {
   insertQueueEvent,
   getQueueEvent,

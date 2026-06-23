@@ -3,8 +3,8 @@
  * Determines when to retry failed deliveries with exponential backoff
  */
 
-import { IRetryScheduler } from "../interfaces";
-import { QueueItem } from "@queue/shared";
+import type { IRetryScheduler } from "../interfaces";
+import type { QueueItem } from "@queue/shared";
 
 export class RetryScheduler implements IRetryScheduler {
   /**

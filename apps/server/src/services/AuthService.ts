@@ -3,7 +3,7 @@
  * Handles admin login and token verification
  */
 
-import { IAuthService, TokenPayload } from "../interfaces";
+import type { IAuthService, TokenPayload } from "../interfaces";
 import { getConfig } from "../config";
 
 /**
@@ -62,7 +62,7 @@ export class AuthService implements IAuthService {
       if (parts.length !== 3) return null;
 
       const payload = JSON.parse(
-        Buffer.from(parts[1], "base64").toString()
+        Buffer.from(parts[1]!, "base64").toString()
       );
 
       // Validate payload structure

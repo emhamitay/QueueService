@@ -3,7 +3,7 @@
  * Sends webhook payloads to target URLs with timeout and error handling
  */
 
-import { IDeliveryClient, DeliveryResult } from "../interfaces";
+import type { IDeliveryClient, DeliveryResult } from "../interfaces";
 
 export class DeliveryClient implements IDeliveryClient {
   /**

@@ -3,7 +3,7 @@
  * Defines contracts for services and repositories
  */
 
-import { QueueItem, RelaySettings } from "@queue/shared";
+import type { QueueItem, RelaySettings } from "@queue/shared";
 
 // ============================================================================
 // Service Interfaces
